@@ -1,8 +1,5 @@
 """Headless regression tests for the GUI/pipeline execution-state seam."""
 
-import asyncio
-
-from gui.app import SimulatorUI
 from gui.pipeline_control import (
     assembly_highlight_pc,
     current_breakpoint_pc,
@@ -13,25 +10,10 @@ from gui.pipeline_control import (
     mode_ui_state,
     pipeline_drained,
 )
+from gui.session import SimulatorSession
 from rv32i.devices import register_default_devices
 from rv32i.simulator import Simulator
 from tests.test_pipeline import EBREAK, encode_i, encode_words
-
-
-class _TimerStub:
-    def __init__(self) -> None:
-        self.deactivated = False
-
-    def deactivate(self) -> None:
-        self.deactivated = True
-
-
-class _TerminalStub:
-    def __init__(self) -> None:
-        self.writes: list[str] = []
-
-    def write(self, text: str) -> None:
-        self.writes.append(text)
 
 
 def make_simulator(words: list[int]) -> Simulator:
@@ -42,29 +24,16 @@ def make_simulator(words: list[int]) -> Simulator:
     return sim
 
 
-def headless_ui(sim: Simulator) -> SimulatorUI:
-    ui = SimulatorUI.__new__(SimulatorUI)
-    ui.sim = sim
-    ui.run_timer = _TimerStub()
-    ui._init_sp = 0x7FFFFFF0
-    ui._init_gp = None
-    ui._input_buffer = []
-    ui._term_lines = []
-    ui._mem_snapshot = {
-        idx: bytearray(chunk) for idx, chunk in sim.mem.chunks.items()
-    }
-    ui._max_cycles_base = sim.max_cycles
-    ui._mode = "pipe"
-    ui._breakpoints = set()
-    return ui
-
-
-def test_breakpoint_poll_ignores_disconnected_client_timeout(monkeypatch) -> None:
-    async def disconnected_client(script: str) -> None:
-        raise TimeoutError
-
-    monkeypatch.setattr("gui.app.ui.run_javascript", disconnected_client)
-    asyncio.run(SimulatorUI.__new__(SimulatorUI).check_breakpoint_click())
+def headless_session(sim: Simulator, mode: str = "pipe") -> SimulatorSession:
+    session = SimulatorSession("test")
+    session.sim = sim
+    session.mode = mode
+    session.program_ready = True
+    session.init_sp = 0x7FFFFFF0
+    session.init_gp = None
+    session.mem_snapshot = sim.memory_snapshot()
+    session.max_cycles_base = sim.max_cycles
+    return session
 
 
 def test_pipeline_highlight_and_breakpoint_follow_fetched_instruction() -> None:
@@ -92,19 +61,16 @@ def test_pipeline_breakpoint_stops_last_instruction_before_id() -> None:
     sim = make_simulator([encode_i(1, 0, 0, 1), 0x00000013])  # final nop
     sim.step_pipe()
     sim.step_pipe()
-    ui = headless_ui(sim)
-    ui._breakpoints.add(4)
-    statuses: list[str] = []
-    ui.apply_status = lambda message, color: statuses.append(message)
+    session = headless_session(sim)
+    sim.add_breakpoint(4)
     cycle = sim.csr.read(0xB00)
 
-    ui.auto_tick()
+    session.run_batch(max_steps=50)
 
-    assert ui.run_timer.deactivated
     assert sim.csr.read(0xB00) == cycle
     assert sim.if_id.pc == 4
     assert not sim.proc.halted
-    assert statuses == ["Breakpoint hit @ 0x00000004"]
+    assert session.status == "Breakpoint hit @ 0x00000004"
 
 
 def test_pipeline_run_route_drains_after_ebreak() -> None:
@@ -124,7 +90,7 @@ def test_pipeline_run_route_drains_after_ebreak() -> None:
 def test_compile_boundary_drops_old_pipeline_work() -> None:
     """Reloading through the shared reset boundary cannot retire old latches."""
     sim = make_simulator([encode_i(99, 0, 0, 5), EBREAK])
-    ui = headless_ui(sim)
+    session = headless_session(sim)
     for _ in range(3):
         sim.step_pipe()
     assert execution_in_flight(sim)
@@ -132,10 +98,8 @@ def test_compile_boundary_drops_old_pipeline_work() -> None:
     sim.mem.reset()
     sim.mem.load_bytes(0, encode_words([encode_i(7, 0, 0, 2), EBREAK]))
     sim.timer = register_default_devices(sim.mem, sim.csr)
-    ui._mem_snapshot = {
-        idx: bytearray(chunk) for idx, chunk in sim.mem.chunks.items()
-    }
-    ui.reset_loaded_state(restore_memory=False)
+    session.mem_snapshot = sim.memory_snapshot()
+    session.reset_program()
 
     while can_advance(sim, "pipe"):
         sim.step_pipe()
@@ -148,59 +112,45 @@ def test_compile_boundary_drops_old_pipeline_work() -> None:
 def test_mode_switch_with_live_pipeline_resets_loaded_state() -> None:
     """Changing engines mid-flight restores boot PC/registers and empty latches."""
     sim = make_simulator([encode_i(3, 0, 0, 1), EBREAK])
-    ui = headless_ui(sim)
-    sim._entry_point = 0
+    session = headless_session(sim)
     sim.step_pipe()
     assert execution_in_flight(sim)
     assert sim.proc.read_pc() != 0
 
-    statuses: list[str] = []
-    ui.refresh = lambda: None
-    ui.update_mc_panel = lambda: None
-    ui.apply_status = lambda message, color: statuses.append(message)
-    ui.on_mode_change("single")
+    session.configure({"mode": "single"})
 
-    assert ui._mode == "single"
-    assert ui.run_timer.deactivated
-    assert sim.proc.read_pc() == 0
-    assert sim.proc.read_register(2) == ui._init_sp
+    assert session.mode == "single"
+    assert sim.proc.read_pc() == sim.entry_point
+    assert sim.proc.read_register(2) == session.init_sp
     assert pipeline_drained(sim)
-    assert any(message.startswith("Execution reset;") for message in statuses)
+    assert not execution_in_flight(sim)
 
 
 def test_mode_switch_without_live_work_stops_run_and_preserves_state() -> None:
     sim = make_simulator([encode_i(3, 0, 0, 1), EBREAK])
-    ui = headless_ui(sim)
+    session = headless_session(sim)
     sim.proc.set_pc(4)
     sim.proc.cycles = 20
-    sim.csr._csr[0xB00] = 20
-    sim.csr._csr[0xB02] = 10
+    sim.csr.write(0xB00, 20)
+    sim.csr.write(0xB02, 10)
+    session.program_ready = False  # no live work to reset
 
-    ui.refresh = lambda: None
-    ui.update_mc_panel = lambda: None
-    ui.apply_status = lambda message, color: None
-    ui.on_mode_change("single")
+    session.configure({"mode": "single"})
 
-    assert ui.run_timer.deactivated
+    assert session.mode == "single"
     assert sim.proc.read_pc() == 4
     assert sim.proc.cycles == 20
-    assert sim.max_cycles == 110
 
 
 def test_multicycle_uses_main_step_for_one_clock() -> None:
     sim = make_simulator([encode_i(1, 0, 0, 1), EBREAK])
-    ui = headless_ui(sim)
-    ui._mode = "multi"
-    ui.refresh = lambda: None
-    ui.update_mc_panel = lambda **kwargs: None
-    statuses: list[str] = []
-    ui.apply_status = lambda message, color: statuses.append(message)
+    session = headless_session(sim, mode="multi")
 
-    ui.step()
+    session.step_once()
 
     assert sim.csr.read(0xB00) == 1
     assert sim.multicycle_state() is not None
-    assert statuses == ["Multi-cycle: one clock advanced"]
+    assert session.status == "Multi-cycle: one clock advanced"
 
 
 def test_mode_ui_state_exposes_only_relevant_controls_and_panels() -> None:
@@ -258,17 +208,17 @@ def test_gui_cycle_limit_uses_mcycle_not_processor_counter() -> None:
 
 def test_gui_reset_restores_cycle_budget_and_clears_visible_terminal() -> None:
     sim = make_simulator([encode_i(1, 0, 0, 1), EBREAK])
-    ui = headless_ui(sim)
-    ui._max_cycles_base = 100
+    session = headless_session(sim)
+    session.max_cycles_base = 100
     sim.max_cycles = 7
-    ui.terminal = _TerminalStub()
-    ui._term_lines.extend(["old output"])
+    sim.console_buffer.extend(["old output"])
+    session.input_queue.extend(["x"])
 
-    ui.reset_loaded_state()
+    session.reset_program()
 
     assert sim.max_cycles == 500
-    assert ui._term_lines == []
-    assert ui.terminal.writes == ["\x1bc"]
+    assert sim.console_buffer == []
+    assert session.input_queue == []
 
 
 def test_waiting_for_input_counts_as_in_flight_execution() -> None:

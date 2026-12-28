@@ -13,6 +13,7 @@ class Memory:
         self._size = ADDRESS_SPACE
         self._devices: list[dict] = []
         self._waiting_for_input = False
+        self._write_gen: int = 0
 
     @property
     def size(self) -> int:
@@ -33,6 +34,7 @@ class Memory:
         self.chunks.clear()
         self._devices.clear()
         self.resume_input()
+        self._write_gen += 1
 
     def snapshot_chunks(self) -> dict[int, bytes]:
         """Return a detached copy of allocated backing-memory chunks."""
@@ -51,6 +53,7 @@ class Memory:
                 )
             restored[idx] = bytearray(data)
         self.chunks = restored
+        self._write_gen += 1
 
     def register_device(self, name: str, base: int, size: int, on_read, on_write) -> None:
         """Register a non-overlapping MMIO range."""
@@ -185,6 +188,7 @@ class Memory:
         chunk = self.get_chunk(address, create=True)
         off = self.chunk_offset(address)
         chunk[off] = val & 0xFF
+        self._write_gen += 1
 
     def write(self, address: int, val: int, size: int, mask: int) -> None:
         self.check_alignment(address, size, cause="store")
@@ -194,9 +198,16 @@ class Memory:
         if dev is not None:
             dev["on_write"](address, val, size)
             return
-        chunk = self.get_chunk(address, create=True)
-        off = self.chunk_offset(address)
-        chunk[off : off + size] = val.to_bytes(size, byteorder="little")
+        raw = val.to_bytes(size, byteorder="little")
+        offset = 0
+        while offset < size:
+            cur = address + offset
+            chunk = self.get_chunk(cur, create=True)
+            chunk_off = self.chunk_offset(cur)
+            take = min(size - offset, CHUNK_SIZE - chunk_off)
+            chunk[chunk_off : chunk_off + take] = raw[offset : offset + take]
+            offset += take
+        self._write_gen += 1
 
     def write_halfword(self, address: int, val: int) -> None:
         self.write(address, val, 2, 0xFFFF)

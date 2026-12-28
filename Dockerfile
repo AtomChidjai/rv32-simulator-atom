@@ -1,3 +1,11 @@
+FROM node:20-slim AS frontend-builder
+
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY frontend/ ./
+RUN npx next build
+
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -13,6 +21,7 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY --chown=simulator:simulator . .
+COPY --from=frontend-builder --chown=simulator:simulator /app/frontend/out /app/gui/static
 RUN python -m pip install --no-cache-dir .
 
 USER simulator

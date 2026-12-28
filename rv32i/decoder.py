@@ -9,9 +9,24 @@ from .constants import (
     FUNCT3_CSR,
     FUNCT3_LOAD,
     FUNCT3_JALR,
+    FUNCT3_MISC_MEM,
     FUNCT3_STYPE,
     FUNCT3_BTYPE,
 )
+
+# Prebuilt O(1) instruction lookup tables
+_RTYPE_LOOKUP = {(codes[0], codes[1]): name for name, codes in RTYPE_FUNCT3_FUNCT7.items()}
+_ITYPE_SHIFT_LOOKUP = {
+    (codes[0], codes[1]): name
+    for name, codes in ITYPE_FUNCT3_IMM.items()
+    if name in ("slli", "srli", "srai")
+}
+_ITYPE_IMM_LOOKUP = {
+    codes[0]: name
+    for name, codes in ITYPE_FUNCT3_IMM.items()
+    if name not in ("slli", "srli", "srai")
+}
+_ENV_IMM_LOOKUP = {v: k for k, v in ENV_IMM.items()}
 
 def dbg(msg: str) -> None:
     print(msg, file=sys.stderr)
@@ -52,6 +67,7 @@ class Decoder:
             INSTRUCTION_TYPE["OP_I_LOAD"],
             INSTRUCTION_TYPE["OP_I_JALR"],
             INSTRUCTION_TYPE["OP_I_ENV"],
+            INSTRUCTION_TYPE["OP_MISC_MEM"],
         ):
             return "I-Type"
         elif opcode == INSTRUCTION_TYPE["OP_S"]:
@@ -73,20 +89,13 @@ class Decoder:
         Returns the lower-case mnemonic (e.g. ``"add"``, ``"lw"``, ``"csrrw"``)
         or ``"unknown"`` if the encoding is not recognized."""
         if opcode == INSTRUCTION_TYPE["OP_R"]:
-            for inst_name, codes in RTYPE_FUNCT3_FUNCT7.items():
-                if codes[0] == funct3 and codes[1] == funct7:
-                    return inst_name
+            return _RTYPE_LOOKUP.get((funct3, funct7), "unknown")
 
         elif opcode == INSTRUCTION_TYPE["OP_I_IMM"]:
-            imm5_11 = (imm >> 5) & 0x7F
-            for inst_name, codes in ITYPE_FUNCT3_IMM.items():
-                if codes[0] != funct3:
-                    continue
-                if inst_name in ("slli", "srli", "srai"):
-                    if codes[1] == imm5_11:
-                        return inst_name
-                else:
-                    return inst_name
+            if funct3 in (0b001, 0b101):
+                imm5_11 = (imm >> 5) & 0x7F
+                return _ITYPE_SHIFT_LOOKUP.get((funct3, imm5_11), "unknown")
+            return _ITYPE_IMM_LOOKUP.get(funct3, "unknown")
 
         elif opcode == INSTRUCTION_TYPE["OP_I_LOAD"]:
             return FUNCT3_LOAD.get(funct3, "unknown")
@@ -94,10 +103,12 @@ class Decoder:
         elif opcode == INSTRUCTION_TYPE["OP_I_JALR"]:
             return FUNCT3_JALR.get(funct3, "unknown")
 
+        elif opcode == INSTRUCTION_TYPE["OP_MISC_MEM"]:
+            return FUNCT3_MISC_MEM.get(funct3, "unknown")
+
         elif opcode == INSTRUCTION_TYPE["OP_I_ENV"]:
             if funct3 == 0:
-                env_names = {v: k for k, v in ENV_IMM.items()}
-                return env_names.get(imm, "unknown")
+                return _ENV_IMM_LOOKUP.get(imm, "unknown")
             return FUNCT3_CSR.get(funct3, "unknown")
 
         elif opcode == INSTRUCTION_TYPE["OP_S"]:
@@ -361,14 +372,18 @@ class Decoder:
                 rd_rs1 = self.c_reg((halfword >> 7) & 0x7)
 
                 if funct2 == 0b00:
-                    shamt = ((halfword >> 2) & 0x1F) | (((halfword >> 12) & 0x1) << 5)
+                    if (halfword >> 12) & 0x1:
+                        return {"inst_name": "reserved", "inst_type": "C-Type", "opcode": 0}
+                    shamt = (halfword >> 2) & 0x1F
                     return {
                         "inst_name": "srli", "inst_type": "I-Type",
                         "opcode": 0b0010011, "rd": rd_rs1, "funct3": 5,
                         "rs1": rd_rs1, "imm": shamt,
                     }
                 elif funct2 == 0b01:
-                    shamt = ((halfword >> 2) & 0x1F) | (((halfword >> 12) & 0x1) << 5)
+                    if (halfword >> 12) & 0x1:
+                        return {"inst_name": "reserved", "inst_type": "C-Type", "opcode": 0}
+                    shamt = (halfword >> 2) & 0x1F
                     return {
                         "inst_name": "srai", "inst_type": "I-Type",
                         "opcode": 0b0010011, "rd": rd_rs1, "funct3": 5,
@@ -441,8 +456,10 @@ class Decoder:
 
         elif quadrant == 0b10:
             if funct3 == 0b000:
+                if (halfword >> 12) & 0x1:
+                    return {"inst_name": "reserved", "inst_type": "C-Type", "opcode": 0}
                 rd = (halfword >> 7) & 0x1F
-                shamt = ((halfword >> 2) & 0x1F) | (((halfword >> 12) & 0x1) << 5)
+                shamt = (halfword >> 2) & 0x1F
                 return {
                     "inst_name": "slli", "inst_type": "I-Type",
                     "opcode": 0b0010011, "rd": rd, "funct3": 1,
@@ -587,8 +604,17 @@ class Decoder:
                 "funct3": funct3,
                 "rs1": rs1,
                 "imm": imm_i,
-                "csr_addr": imm_i,
-                "uimm": rs1,
+            }
+
+        elif opcode == INSTRUCTION_TYPE["OP_MISC_MEM"]:
+            return {
+                "inst_name": inst_name,
+                "inst_type": inst_type,
+                "opcode": opcode,
+                "rd": rd,
+                "funct3": funct3,
+                "rs1": rs1,
+                "imm": imm_i,
             }
 
         elif opcode == INSTRUCTION_TYPE["OP_I_LOAD"]:

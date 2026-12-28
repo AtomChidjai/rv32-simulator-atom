@@ -101,10 +101,11 @@ class CacheGeometry:
 
 
 class CacheLine:
-    __slots__ = ("valid", "tag", "data")
+    __slots__ = ("valid", "dirty", "tag", "data")
 
     def __init__(self, block_size: int = BLOCK_SIZE):
         self.valid = False
+        self.dirty = False
         self.tag = 0
         self.data = bytearray(block_size)
 
@@ -134,12 +135,18 @@ class Cache:
         block_size: int = BLOCK_SIZE,
         ways: int = 1,
         policy: str = "fifo",
+        write_policy: str = "write_through",
     ):
         if policy not in ("fifo", "lru"):
             raise ValueError(f"policy must be 'fifo' or 'lru', got {policy!r}")
+        if write_policy not in ("write_through", "write_back"):
+            raise ValueError(
+                f"write_policy must be 'write_through' or 'write_back', got {write_policy!r}"
+            )
         self.geom = CacheGeometry.from_size(total_size, block_size, ways)
         self.mem = memory
         self.policy = policy
+        self.write_policy = write_policy
 
         bs = self.geom.block_size
         self.sets: list[list[CacheLine]] = [[CacheLine(bs) for _ in range(ways)] for _ in range(self.geom.num_sets)]
@@ -151,6 +158,12 @@ class Cache:
         self.total_accesses = 0
         self.total_hits = 0
         self.total_misses = 0
+        self.read_hits = 0
+        self.read_misses = 0
+        self.write_hits = 0
+        self.write_misses = 0
+        self.evictions = 0
+        self.writebacks = 0
         self.last_access: CacheAccess | None = None
 
     @property
@@ -257,17 +270,62 @@ class Cache:
         self._victim[set_idx] = (v + 1) % self.geom.ways
         return v
 
+    def writeback_line(self, set_idx: int, line: CacheLine) -> None:
+        """Flush a dirty line back to backing memory."""
+        if not (line.valid and line.dirty):
+            return
+        old_addr = (line.tag << self.geom.tag_shift) | (set_idx << self.geom.index_shift)
+        self.mem.load_bytes(old_addr, bytes(line.data))
+        line.dirty = False
+        self.writebacks += 1
+
+    def flush_dirty(self) -> int:
+        """Write back all dirty lines to backing memory; return writeback count."""
+        before = self.writebacks
+        for s_idx, way_list in enumerate(self.sets):
+            for line in way_list:
+                if line.valid and line.dirty:
+                    self.writeback_line(s_idx, line)
+        return self.writebacks - before
+
     def load_block(self, set_idx, way, tag, block_addr):
+        from .memory import CHUNK_SIZE
+
         line = self.sets[set_idx][way]
-        has_device = False
-        for i in range(self.geom.block_size):
+        if line.valid:
+            self.evictions += 1
+            if self.write_policy == "write_back" and line.dirty:
+                self.writeback_line(set_idx, line)
+        line.dirty = False
+        block_size = self.geom.block_size
+        block_end = block_addr + block_size
+        has_device = any(
+            block_addr < dev["base"] + dev["size"] and block_end > dev["base"]
+            for dev in self.mem._devices
+        )
+        if not has_device:
+            offset = 0
+            while offset < block_size:
+                cur = block_addr + offset
+                chunk = self.mem.get_chunk(cur, create=False)
+                chunk_off = cur & (CHUNK_SIZE - 1)
+                take = min(block_size - offset, CHUNK_SIZE - chunk_off)
+                if chunk is None:
+                    line.data[offset : offset + take] = bytes(take)
+                else:
+                    line.data[offset : offset + take] = chunk[chunk_off : chunk_off + take]
+                offset += take
+            line.valid = True
+            line.tag = tag
+            return
+
+        for i in range(block_size):
             addr = block_addr + i
             if self.is_device(addr):
                 line.data[i] = 0
-                has_device = True
             else:
                 line.data[i] = self.mem.read_byte(addr, signed=False)
-        line.valid = not has_device
+        line.valid = False
         line.tag = tag
 
     def check_alignment(self, addr, size, cause="load"):
@@ -316,16 +374,20 @@ class Cache:
 
         if self.is_device(address):
             val = self.mem.read_bytes(address, size)
-            self.record(address, tag, set_idx, word_offset, byte_offset, False)
+            self.last_access = CacheAccess(
+                address, tag, set_idx, word_offset, byte_offset, False, -1
+            )
             return self.sign_extend(val, bits) if signed else val
 
         way = self.find_way(set_idx, tag)
         if way >= 0:
             self.on_hit(set_idx, way)
+            self.read_hits += 1
             self.record(address, tag, set_idx, word_offset, byte_offset, True, way)
         else:
             way = self.victim_way(set_idx)
             self.load_block(set_idx, way, tag, block_addr)
+            self.read_misses += 1
             self.record(address, tag, set_idx, word_offset, byte_offset, False, way)
 
         val = self.read_cached(set_idx, way, word_offset, byte_offset, size)
@@ -347,19 +409,26 @@ class Cache:
 
         if self.is_device(address):
             self.mem.write_bytes(address, val, size)
-            self.record(address, tag, set_idx, word_offset, byte_offset, False)
+            self.last_access = CacheAccess(
+                address, tag, set_idx, word_offset, byte_offset, False, -1
+            )
             return
 
         way = self.find_way(set_idx, tag)
         hit = way >= 0
         if hit:
             self.on_hit(set_idx, way)
+            self.write_hits += 1
         else:
             way = self.victim_way(set_idx)
             self.load_block(set_idx, way, tag, block_addr)
+            self.write_misses += 1
 
         self.write_cached(set_idx, way, word_offset, byte_offset, val, size)
-        self.mem.write_bytes(address, val, size)
+        if self.write_policy == "write_back":
+            self.sets[set_idx][way].dirty = True
+        else:
+            self.mem.write_bytes(address, val, size)
         self.record(address, tag, set_idx, word_offset, byte_offset, hit, way)
 
     def write_byte(self, address, val):
@@ -392,6 +461,13 @@ class Cache:
             self.sets[set_idx][way].data[base : base + size], byteorder="little"
         )
 
+    def amat(self, miss_penalty: int = 0) -> float:
+        """Compute Average Memory Access Time: 1 + miss_rate * miss_penalty."""
+        if self.total_accesses == 0:
+            return 1.0
+        miss_rate = self.total_misses / self.total_accesses
+        return 1.0 + miss_rate * max(0, miss_penalty)
+
     def get_stats(self):
         rate = (self.total_hits / self.total_accesses * 100) if self.total_accesses else 0.0
         return {
@@ -399,12 +475,82 @@ class Cache:
             "total_hits": self.total_hits,
             "total_misses": self.total_misses,
             "hit_rate": rate,
+            "read_hits": self.read_hits,
+            "read_misses": self.read_misses,
+            "write_hits": self.write_hits,
+            "write_misses": self.write_misses,
+            "evictions": self.evictions,
+            "writebacks": self.writebacks,
+            "write_policy": self.write_policy,
         }
+
+    def snapshot_state(self) -> dict:
+        """Return a compact, detached snapshot of cache lines and statistics."""
+        valid_lines: dict[tuple[int, int], tuple[int, bool, bytes]] = {}
+        for s_idx, way_list in enumerate(self.sets):
+            for w_idx, line in enumerate(way_list):
+                if line.valid:
+                    valid_lines[(s_idx, w_idx)] = (line.tag, line.dirty, bytes(line.data))
+        la = self.last_access
+        la_tuple = (
+            (la.address, la.tag, la.index, la.word_offset, la.byte_offset, la.hit, la.way)
+            if la is not None
+            else None
+        )
+        return {
+            "valid_lines": valid_lines,
+            "victim": list(self._victim),
+            "age": [list(a) for a in self._age] if self.geom.ways > 1 else None,
+            "total_accesses": self.total_accesses,
+            "total_hits": self.total_hits,
+            "total_misses": self.total_misses,
+            "read_hits": self.read_hits,
+            "read_misses": self.read_misses,
+            "write_hits": self.write_hits,
+            "write_misses": self.write_misses,
+            "evictions": self.evictions,
+            "writebacks": self.writebacks,
+            "last_access": la_tuple,
+        }
+
+    def restore_state(self, state: dict) -> None:
+        """Restore cache lines and statistics from ``snapshot_state()``."""
+        bs = self.geom.block_size
+        zero_block = bytes(bs)
+        valid_lines = state["valid_lines"]
+        for s_idx, way_list in enumerate(self.sets):
+            for w_idx, line in enumerate(way_list):
+                entry = valid_lines.get((s_idx, w_idx))
+                if entry is not None:
+                    line.valid = True
+                    line.tag = entry[0]
+                    line.dirty = entry[1]
+                    line.data[:] = entry[2]
+                elif line.valid:
+                    line.valid = False
+                    line.dirty = False
+                    line.tag = 0
+                    line.data[:] = zero_block
+        self._victim = list(state["victim"])
+        if state["age"] is not None:
+            self._age = [list(a) for a in state["age"]]
+        self.total_accesses = state["total_accesses"]
+        self.total_hits = state["total_hits"]
+        self.total_misses = state["total_misses"]
+        self.read_hits = state["read_hits"]
+        self.read_misses = state["read_misses"]
+        self.write_hits = state["write_hits"]
+        self.write_misses = state["write_misses"]
+        self.evictions = state["evictions"]
+        self.writebacks = state["writebacks"]
+        la_tuple = state["last_access"]
+        self.last_access = CacheAccess(*la_tuple) if la_tuple is not None else None
 
     def flush(self):
         for s in self.sets:
             for line in s:
                 line.valid = False
+                line.dirty = False
                 line.tag = 0
                 line.data = bytearray(self.geom.block_size)
         self._victim = [0] * self.geom.num_sets
@@ -412,6 +558,12 @@ class Cache:
         self.total_accesses = 0
         self.total_hits = 0
         self.total_misses = 0
+        self.read_hits = 0
+        self.read_misses = 0
+        self.write_hits = 0
+        self.write_misses = 0
+        self.evictions = 0
+        self.writebacks = 0
         self.last_access = None
 
 

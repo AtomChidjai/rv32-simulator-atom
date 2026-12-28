@@ -507,6 +507,92 @@ def empty_panel(message: str) -> tuple[str, None]:
     )
 
 
+def build_decode_data(
+    instruction: int | None,
+    decoded: dict | None,
+    pc: int | None,
+    *,
+    state: str = "instruction",
+) -> dict:
+    """Return a structured JSON-ready decode model for the FastAPI/Next.js UI."""
+    if state in ("trap", "interrupt"):
+        event = "trap or interrupt" if state == "trap" else "interrupt"
+        return {
+            "state": state,
+            "message": f"No instruction retired. This history entry represents a {event}.",
+            "fields": [],
+        }
+    if state == "not_started" or instruction is None or decoded is None:
+        return {
+            "state": "not_started",
+            "message": "Compile and step to inspect an instruction.",
+            "fields": [],
+        }
+
+    pc = 0 if pc is None else pc
+    width = decoded.get("_inst_size", 4)
+    compressed = width == 2
+    raw = instruction & (0xFFFF if compressed else 0xFFFFFFFF)
+    base_name = decoded.get("inst_name", "unknown")
+    display_name = compressed_name(raw, decoded) if compressed else base_name
+    family = "C-Type" if compressed else decoded.get("inst_type", "Unknown")
+    if not compressed and family == "R-Type" and ((raw >> 25) & 0x7F) == 1:
+        family = "R-Type / M"
+
+    assembly = (
+        compressed_assembly(display_name, decoded)
+        if compressed
+        else base_assembly(decoded, pc, width)
+    )
+    meaning = instruction_meaning(decoded, pc, width)
+    detail = instruction_detail(decoded, pc, width)
+    fields = (
+        compressed_fields(raw, decoded)
+        if compressed
+        else standard_fields(raw, decoded)
+    )
+    invalid = base_name in ("unknown", "reserved")
+    expanded = base_assembly(decoded, pc, width) if (compressed and not invalid) else None
+
+    structured_fields = []
+    bit_pos = 0
+    for f in fields:
+        bits = int(f["bits"])
+        css_cls = str(f.get("rect", {}).get("class", ""))
+        role = "unused"
+        for candidate in ("opcode", "register", "immediate", "control", "invalid", "unused"):
+            if f"decode-field-{candidate}" in css_cls:
+                role = candidate
+                break
+        structured_fields.append(
+            {
+                "lsb": bit_pos,
+                "msb": bit_pos + bits - 1,
+                "bits": bits,
+                "value": str(f.get("name", "")),
+                "label": str(f.get("attr", "")),
+                "role": role,
+            }
+        )
+        bit_pos += bits
+
+    return {
+        "state": "instruction",
+        "mnemonic": display_name.upper(),
+        "family": family,
+        "pc": pc,
+        "raw": raw,
+        "width_bits": width * 8,
+        "compressed": compressed,
+        "invalid": invalid,
+        "assembly": assembly,
+        "meaning": meaning,
+        "expanded": expanded,
+        "detail": detail,
+        "fields": list(reversed(structured_fields)),  # MSB -> LSB for direct SVG layout
+    }
+
+
 def build_decode_panel(
     instruction: int | None,
     decoded: dict | None,
@@ -583,7 +669,7 @@ def build_decode_panel(
             "lanes": 1,
             "hspace": 920 if compressed else 1080,
             "fontsize": 11,
-            "fontfamily": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+            "fontfamily": "JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
         },
         "ariaLabel": f"{display_name} {width * 8}-bit instruction encoding",
     }

@@ -14,13 +14,18 @@ from .csr import CSRFile
 from .builder import build
 from .elf_loader import load_elf
 from .bin_loader import load_bin
+from .branch_predictor import BranchPredictor, VALID_BRANCH_PREDICTORS
 from .constants import INSTRUCTION_TYPE, INTERRUPT_PRIORITY
+from .debug import DebugController, UndoStack
 from .exceptions import TrapException, illegal_instruction
 from .devices import (
+    Peripherals,
     raise_external_irq,
     raise_software_irq,
     register_default_devices,
+    register_peripherals,
 )
+from .profiler import compute_profile_stats
 from .pipeline import (
     BranchPredictionSnapshot,
     Latch,
@@ -87,6 +92,7 @@ class Simulator:
         dcache_miss_stall: int = 0,
         forwarding: bool = True,
         branch_predict: str = "nottaken",
+        max_undo_steps: int = 512,
     ) -> None:
         self.proc = Processor()
         self.mem = Memory()
@@ -97,7 +103,10 @@ class Simulator:
         self.icache_miss_stall = max(0, icache_miss_stall)
         self.dcache_miss_stall = max(0, dcache_miss_stall)
         self.forwarding = bool(forwarding)
-        self.branch_predict = branch_predict if branch_predict in ("nottaken", "taken") else "nottaken"
+        self.branch_predict = (
+            branch_predict if branch_predict in VALID_BRANCH_PREDICTORS else "nottaken"
+        )
+        self.predictor = BranchPredictor(mode=self.branch_predict)
         self.icache = Cache(self.mem, cache_size, cache_block_size, cache_ways, cache_policy)
         self.dcache = Cache(self.mem, cache_size, cache_block_size, cache_ways, cache_policy)
         self.decoder = Decoder(verbose=verbose_decoder)
@@ -109,9 +118,14 @@ class Simulator:
         self.verbose_register = verbose_register
         self.history: list[dict] = []
         self.timer = None
+        self.peripherals: Peripherals | None = None
         self.console_buffer: list[str] = []
         self.on_console_write = None
         self._waiting_for_input = False
+        self.symbols: dict[str, int] = {}
+        self.addr_to_symbol: dict[int, str] = {}
+        self._undo = UndoStack(max_steps=max_undo_steps)
+        self._debug = DebugController()
         self._mc: MCInstr | None = None
         self._Latch = Latch
         self.if_id: Latch = Latch.bubble_slot()
@@ -153,7 +167,16 @@ class Simulator:
         """Load compiled artifacts and initialize a fresh runnable machine."""
         self.mem.reset()
         self.reset(pc=elf_info["entry_point"])
-        load_bin(self.mem, bin_file, base_address=elf_info["load_addr"])
+        segments = elf_info.get("segments")
+        if segments:
+            for seg in segments:
+                seg_data = seg.get("data", b"")
+                if seg_data:
+                    self.mem.load_bytes(seg["vaddr"], seg_data)
+        else:
+            load_bin(self.mem, bin_file, base_address=elf_info["load_addr"])
+        self.symbols = dict(elf_info.get("symbols") or {})
+        self.addr_to_symbol = dict(elf_info.get("addr_to_symbol") or {})
         self.proc.write_register(2, elf_info["stack_top"])
         gp = elf_info.get("global_pointer")
         if gp is not None:
@@ -167,6 +190,7 @@ class Simulator:
             on_console_write=self.on_console,
             on_console_read=on_console_read,
         )
+        self.peripherals = register_peripherals(self.mem)
 
     @property
     def loaded(self) -> bool:
@@ -225,6 +249,8 @@ class Simulator:
         self.csr.reset()
         if self.timer is not None:
             self.timer.reset()
+        if self.peripherals is not None:
+            self.peripherals.reset()
         self.mem.resume_input()
         self.icache.flush()
         self.dcache.flush()
@@ -254,6 +280,59 @@ class Simulator:
         self._pipe_fetch_trap = None
         self._pipe_fetch_trap_pc = None
         self.pipe_trace.clear()
+        self.predictor.reset()
+        self._undo.clear()
+        self._debug.last_stop = None
+
+    @property
+    def can_step_back(self) -> bool:
+        return self._undo.can_step_back
+
+    @property
+    def undo_depth(self) -> int:
+        return len(self._undo)
+
+    def step_back(self) -> bool:
+        """Restore simulator state to immediately before the previous step."""
+        self._debug.last_stop = None
+        return self._undo.restore_last(self)
+
+    @property
+    def breakpoints(self) -> set[int]:
+        return self._debug.breakpoints
+
+    def breakpoint_list(self) -> list[dict]:
+        return self._debug.breakpoint_list()
+
+    def add_breakpoint(self, addr: int, condition: str | None = None) -> None:
+        self._debug.add_breakpoint(addr, condition=condition)
+
+    def remove_breakpoint(self, addr: int) -> bool:
+        return self._debug.remove_breakpoint(addr)
+
+    def toggle_breakpoint(self, addr: int) -> bool:
+        return self._debug.toggle_breakpoint(addr)
+
+    @property
+    def watchpoints(self) -> list[dict]:
+        return self._debug.watchpoints
+
+    def add_watchpoint(self, kind: str, target: int, size: int = 4) -> dict:
+        return self._debug.add_watchpoint(kind, target, size=size)
+
+    def remove_watchpoint(self, kind: str, target: int) -> bool:
+        return self._debug.remove_watchpoint(kind, target)
+
+    def clear_debug(self) -> None:
+        self._debug.clear()
+
+    @property
+    def last_debug_stop(self) -> dict | None:
+        return self._debug.last_stop
+
+    def check_breakpoint(self, pc: int | None = None) -> dict | None:
+        target_pc = self.proc.read_pc() if pc is None else pc
+        return self._debug.check_breakpoint(target_pc, self)
 
     def pipeline_state(self) -> PipelineSnapshot:
         """Return a read-only copy of the live pipeline state for observers."""
@@ -316,7 +395,27 @@ class Simulator:
                 correct=self.pipe_predictions_correct,
                 incorrect=self.pipe_predictions_incorrect,
             ),
-            trace=tuple(deepcopy(self.pipe_trace)),
+            trace=tuple(
+                {
+                    **entry,
+                    "slots": {
+                        k: (dict(v) if isinstance(v, dict) else v)
+                        for k, v in entry["slots"].items()
+                    },
+                    "forwarding": [dict(f) for f in entry.get("forwarding", ())],
+                }
+                for entry in self.pipe_trace
+            ),
+            predictor_mode=self.branch_predict,
+            last_forwarding=tuple(
+                dict(f) for f in (self.pipe_trace[-1].get("forwarding", ()) if self.pipe_trace else ())
+            ),
+            last_stall_reason=(
+                self.pipe_trace[-1].get("stall_reason") if self.pipe_trace else None
+            ),
+            last_flush_reason=(
+                self.pipe_trace[-1].get("flush_reason") if self.pipe_trace else None
+            ),
         )
 
     def configure_cache(self, total_size: int, ways: int, block_size: int = 64, policy: str = "fifo") -> bool:
@@ -337,6 +436,92 @@ class Simulator:
         self.history.clear()
         return True
 
+    def configure_icache(
+        self,
+        total_size: int,
+        ways: int,
+        block_size: int = 64,
+        policy: str = "fifo",
+    ) -> bool:
+        """Rebuild only the L1 instruction cache; return whether geometry changed."""
+        g = self.icache.geom
+        if (
+            total_size == g.total_size
+            and ways == g.ways
+            and block_size == g.block_size
+            and policy == self.icache.policy
+        ):
+            return False
+        self.icache = Cache(self.mem, total_size, block_size, ways, policy)
+        self.history.clear()
+        return True
+
+    def configure_dcache(
+        self,
+        total_size: int,
+        ways: int,
+        block_size: int = 64,
+        policy: str = "fifo",
+        write_policy: str = "write_through",
+    ) -> bool:
+        """Rebuild only the L1 data cache; return whether geometry or write policy changed."""
+        g = self.dcache.geom
+        if (
+            total_size == g.total_size
+            and ways == g.ways
+            and block_size == g.block_size
+            and policy == self.dcache.policy
+            and write_policy == self.dcache.write_policy
+        ):
+            return False
+        self.dcache = Cache(
+            self.mem, total_size, block_size, ways, policy, write_policy=write_policy
+        )
+        self.history.clear()
+        return True
+
+    def peripherals_snapshot(self) -> dict:
+        if self.peripherals is None:
+            return {
+                "led_bar": 0,
+                "switches": 0,
+                "matrix_dim": 16,
+                "matrix_rgb565": [0] * 256,
+                "matrix_hex": ["#000000"] * 256,
+            }
+        return self.peripherals.snapshot()
+
+    def set_switches(self, value: int) -> None:
+        if self.peripherals is None:
+            self.peripherals = register_peripherals(self.mem)
+        self.peripherals.set_switches(value)
+
+    def profile_stats(self) -> dict:
+        return compute_profile_stats(self)
+
+    def export_trace(self) -> dict:
+        """Return a JSON-serializable execution trace, profile, and final machine state."""
+        return {
+            "pc": self.proc.pc,
+            "cycles": self.proc.cycles,
+            "halted": self.proc.halted,
+            "registers": list(self.proc.registers),
+            "csr": {f"0x{k:03x}": v for k, v in sorted(self.csr_snapshot().items())},
+            "cache": self.cache_stats(),
+            "profile": self.profile_stats(),
+            "traps": list(self.csr.trap_log),
+            "pipe_trace": list(self.pipe_trace),
+            "history": [
+                {
+                    "pc": h.get("pc"),
+                    "inst_name": h.get("inst_name"),
+                    "cycles": h.get("cycles"),
+                    "stages": h.get("stages"),
+                }
+                for h in self.history
+            ],
+        }
+
     def configure_cache_stalls(
         self, icache_miss_stall: int, dcache_miss_stall: int
     ) -> None:
@@ -352,8 +537,9 @@ class Simulator:
         """Apply non-destructive forwarding and prediction settings."""
         if forwarding is not None:
             self.forwarding = bool(forwarding)
-        if branch_predict in ("nottaken", "taken"):
+        if branch_predict in VALID_BRANCH_PREDICTORS:
             self.branch_predict = branch_predict
+            self.predictor.set_mode(branch_predict)
 
     def is_real_miss(self, cache) -> bool:
         """Return whether the last access missed a fillable cache line."""
@@ -361,14 +547,28 @@ class Simulator:
         return la is not None and (not la.hit) and (la.way != -1)
 
     def burn_stall(self, n: int) -> None:
-        """Advance all clock-derived counters by ``n`` penalty clocks."""
+        """Advance all clock-derived counters by ``n`` penalty clocks (capped by max_cycles)."""
         for _ in range(n):
+            if self.proc.cycles >= self.max_cycles:
+                break
             self.proc.cycle_count()
             self.csr.increment_cycle()
             if self.timer:
                 self.timer.time_increment()
 
     def step(self) -> dict | None:
+        if self.proc.halted or self.proc.cycles >= self.max_cycles:
+            return None
+        checkpoint = self._undo.capture(self)
+        watched = self._debug.snapshot_watched(self)
+        self._debug.last_stop = None
+        result = self.step_single_core()
+        if result is not None or self.proc.cycles != checkpoint.cycles or self.proc.halted != checkpoint.halted:
+            self._undo.push(checkpoint)
+            self._debug.check_watchpoints(watched, self)
+        return result
+
+    def step_single_core(self) -> dict | None:
         if self.proc.halted or self.proc.cycles >= self.max_cycles:
             return None
 
@@ -665,6 +865,17 @@ class Simulator:
         """Advance one multi-cycle clock; return a snapshot on retirement."""
         if self.proc.halted or self.proc.cycles >= self.max_cycles:
             return None
+        checkpoint = self._undo.capture(self)
+        watched = self._debug.snapshot_watched(self)
+        self._debug.last_stop = None
+        result = self.step_clk_core()
+        self._undo.push(checkpoint)
+        self._debug.check_watchpoints(watched, self)
+        return result
+
+    def step_clk_core(self) -> dict | None:
+        if self.proc.halted or self.proc.cycles >= self.max_cycles:
+            return None
 
         self.proc.cycle_count()
         self.csr.increment_cycle()
@@ -763,7 +974,19 @@ class Simulator:
             except TrapException as e:
                 self.csr.trap_enter(self.proc, e.mcause, e.mtval, mepc=mc.pc)
                 self._mc = None
-                return None
+                snapshot = {
+                    "pc": mc.pc,
+                    "instruction": mc.instruction,
+                    "decoded": None,
+                    "inst_name": "trap",
+                    "cycles": self.proc.cycles,
+                    "stages": ["TRAP"],
+                    "commit_stage": "TRAP",
+                    "mc": True,
+                    "stall_info": None,
+                }
+                self.history.append(snapshot)
+                return snapshot
             if mc.mem_op and mc.mem_op["kind"] == "load" and self.mem.waiting_for_input:
                 self._waiting_for_input = True
                 return None
@@ -825,35 +1048,49 @@ class Simulator:
             trap=l.trap,
         )
 
-    def pipe_forward(self, reg_idx: int) -> int | None:
-        """Return the newest forwarded value, or ``None`` for the register file."""
+    def pipe_forward_detail(self, reg_idx: int) -> tuple[int, str, int | None] | None:
+        """Return ``(value, src_stage, producer_fetch_id)`` for a forwarded register."""
         if reg_idx == 0:
             return None
         exm = self.ex_mem
         if not exm.bubble and exm.rd == reg_idx and exm.rd is not None:
             if not (exm.mem_op is not None and exm.mem_op.get("kind") == "load"
                     and exm.result is None):
-                return exm.result
+                return (exm.result & 0xFFFFFFFF, "EX/MEM", exm.fetch_id)
         mwb = self.mem_wb
         if not mwb.bubble and mwb.rd == reg_idx and mwb.rd is not None:
-            return mwb.result
+            return (mwb.result & 0xFFFFFFFF, "MEM/WB", mwb.fetch_id)
         return None
 
-    def pipe_operand_overrides(self, decoded: dict) -> dict:
-        """Build optional forwarded operand overrides for EX."""
+    def pipe_forward(self, reg_idx: int) -> int | None:
+        """Return the newest forwarded value, or ``None`` for the register file."""
+        detail = self.pipe_forward_detail(reg_idx)
+        return None if detail is None else detail[0]
+
+    def pipe_operand_overrides(
+        self, decoded: dict, events: list[dict] | None = None
+    ) -> dict:
+        """Build optional forwarded operand overrides for EX and record telemetry."""
         if not self.forwarding:
             return {}
         overrides: dict = {}
-        rs1 = decoded.get("rs1")
-        rs2 = decoded.get("rs2")
-        if rs1 is not None:
-            v = self.pipe_forward(rs1)
-            if v is not None:
-                overrides["rs1_val"] = v & 0xFFFFFFFF
-        if rs2 is not None:
-            v = self.pipe_forward(rs2)
-            if v is not None:
-                overrides["rs2_val"] = v & 0xFFFFFFFF
+        for operand, key in (("rs1", "rs1_val"), ("rs2", "rs2_val")):
+            reg_idx = decoded.get(operand)
+            if reg_idx is not None:
+                detail = self.pipe_forward_detail(reg_idx)
+                if detail is not None:
+                    val, src_stage, prod_id = detail
+                    overrides[key] = val
+                    if events is not None:
+                        events.append(
+                            {
+                                "src_stage": src_stage,
+                                "dst_operand": operand,
+                                "reg": reg_idx,
+                                "value": val,
+                                "producer_fetch_id": prod_id,
+                            }
+                        )
         return overrides
 
     def pipe_load_use_stall_ex(self, ex_in, id_in) -> bool:
@@ -929,21 +1166,18 @@ class Simulator:
 
     def pipe_predict_target(self, pc: int, inst_size: int, decoded: dict) -> int | None:
         """Return IF's predicted successor under the active strategy."""
-        fall_through = (pc + inst_size) & 0xFFFFFFFF
-        if self.branch_predict != "taken":
-            return fall_through
         t = decoded.get("inst_type")
         opcode = decoded.get("opcode")
         imm = decoded.get("imm", 0)
-        if t == "B-Type":
-            return (pc + imm) & 0xFFFFFFFF
-        if t == "J-Type":
-            return (pc + imm) & 0xFFFFFFFF
-        if t == "I-Type" and opcode == INSTRUCTION_TYPE["OP_I_JALR"]:
+        is_jalr = t == "I-Type" and opcode == INSTRUCTION_TYPE["OP_I_JALR"]
+        target_hint: int | None = None
+        if t in ("B-Type", "J-Type"):
+            target_hint = (pc + imm) & 0xFFFFFFFF
+        elif is_jalr:
             rs1 = decoded.get("rs1")
             base = self.proc.read_register(rs1) if rs1 is not None else pc
-            return (base + imm) & 0xFFFFFFFE & 0xFFFFFFFF
-        return fall_through
+            target_hint = (base + imm) & 0xFFFFFFFE & 0xFFFFFFFF
+        return self.predictor.predict(pc, inst_size, t, is_jalr, imm, target_hint)
 
     def pipe_is_misprediction(self, ex_in, actual_next_pc: int | None) -> bool:
         """Return whether EX resolved to a successor different from IF's."""
@@ -975,16 +1209,28 @@ class Simulator:
         ex_in: Latch,
         resolved_next_pc: int | None,
     ) -> None:
-        """Count one resolved conditional branch prediction."""
-        if ex_in.decoded is None or ex_in.decoded.get("inst_type") != "B-Type":
+        """Count one resolved conditional branch prediction and train dynamic tables."""
+        if ex_in.decoded is None:
+            return
+        inst_type = ex_in.decoded.get("inst_type")
+        opcode = ex_in.decoded.get("opcode")
+        is_branch = inst_type == "B-Type"
+        is_jump = inst_type == "J-Type" or (
+            inst_type == "I-Type" and opcode == INSTRUCTION_TYPE["OP_I_JALR"]
+        )
+        if not is_branch and not is_jump:
             return
         fall_through = (ex_in.pc + ex_in.inst_size) & 0xFFFFFFFF
-        predicted = ex_in.predicted_next_pc
         actual = (
             resolved_next_pc
             if resolved_next_pc is not None
             else fall_through
         )
+        taken = resolved_next_pc is not None
+        self.predictor.update(ex_in.pc, is_branch=is_branch, taken=taken, target=actual)
+        if not is_branch:
+            return
+        predicted = ex_in.predicted_next_pc
         self.pipe_branches += 1
         if predicted != fall_through:
             self.pipe_predicted_taken += 1
@@ -1047,13 +1293,15 @@ class Simulator:
             else:
                 raise NotImplementedError(f"step_pipe MEM store: '{n}' not in scope")
 
-    def pipe_compute_with_forward(self, l) -> "ComputeResult":
+    def pipe_compute_with_forward(
+        self, l, forward_events: list[dict] | None = None
+    ) -> "ComputeResult":
         """Compute an EX instruction with optional forwarded operands."""
         d = l.decoded
         t = d["inst_type"]
         name = d["inst_name"]
         opcode = d.get("opcode")
-        ov = self.pipe_operand_overrides(d)
+        ov = self.pipe_operand_overrides(d, events=forward_events)
 
         if name == "ebreak":
             return compute_ebreak(d)
@@ -1092,6 +1340,39 @@ class Simulator:
 
     def step_pipe(self) -> dict | None:
         """Advance one pipeline clock; return a snapshot on WB retirement."""
+        ebreak_pending = any(
+            latch is not None
+            and not latch.bubble
+            and latch.decoded is not None
+            and latch.decoded.get("inst_name") == "ebreak"
+            for latch in (
+                self.if_id, self.id_ex, self.ex_mem, self.mem_wb,
+                self._pipe_icache_pending,
+            )
+        )
+        if (
+            self.proc.cycles >= self.max_cycles
+            and not self.proc.halted
+            and not ebreak_pending
+        ):
+            return None
+        if self.proc.halted:
+            pipe_has_instr = (
+                not self.if_id.bubble or not self.id_ex.bubble
+                or not self.ex_mem.bubble or not self.mem_wb.bubble
+                or self._pipe_icache_pending is not None
+            )
+            if not pipe_has_instr:
+                return None
+        checkpoint = self._undo.capture(self)
+        watched = self._debug.snapshot_watched(self)
+        self._debug.last_stop = None
+        result = self.step_pipe_core()
+        self._undo.push(checkpoint)
+        self._debug.check_watchpoints(watched, self)
+        return result
+
+    def step_pipe_core(self) -> dict | None:
         ebreak_pending = any(
             latch is not None
             and not latch.bubble
@@ -1293,6 +1574,8 @@ class Simulator:
 
         ex_redirect = False
         ex_trap = False
+        ex_flush_kind: str | None = None
+        forwarding_events: list[dict] = []
         if wb_halt:
             new_ex_out = self._Latch.bubble_slot()
         elif mem_trap:
@@ -1316,7 +1599,7 @@ class Simulator:
                     )
                     ex_trap = True
                 else:
-                    r = self.pipe_compute_with_forward(ex_in)
+                    r = self.pipe_compute_with_forward(ex_in, forward_events=forwarding_events)
                     new_ex_out.rd = r.rd
                     new_ex_out.result = r.result
                     new_ex_out.mem_op = r.mem_op
@@ -1347,12 +1630,18 @@ class Simulator:
                         ex_trap = True
                     elif mret_redirect:
                         ex_redirect = True
+                        ex_flush_kind = "mret"
                     elif (
                         new_ex_out.csr_write is None
                         and not self.proc.halted
                         and self.pipe_is_misprediction(ex_in, new_ex_out.next_pc)
                     ):
                         ex_redirect = True
+                        ex_flush_kind = (
+                            "branch_mispredict"
+                            if d.get("inst_type") == "B-Type"
+                            else "jump_redirect"
+                        )
                         actual = self.pipe_actual_next_pc(ex_in, new_ex_out.next_pc)
                         if actual is not None:
                             self.proc.set_pc(actual)
@@ -1558,6 +1847,28 @@ class Simulator:
                 "total": cache_stall_total,
                 "slot": slot(cache_stall_latch),
             }
+        stall_reason: str | None = None
+        if cache_stall_stage == "IF":
+            stall_reason = "icache_miss"
+        elif cache_stall_stage == "MEM":
+            stall_reason = "dcache_miss"
+        elif self._pipe_mem_stalled or self._waiting_for_input:
+            stall_reason = "input_wait"
+        elif load_use:
+            stall_reason = "load_use"
+        elif csr_hazard:
+            stall_reason = "csr_hazard"
+        elif raw_block:
+            stall_reason = "raw_no_fwd"
+
+        flush_reason: str | None = None
+        if wb_halt:
+            flush_reason = "ebreak"
+        elif mem_trap or ex_trap:
+            flush_reason = "trap"
+        elif ex_redirect:
+            flush_reason = ex_flush_kind
+
         self.pipe_trace.append({
             "cycle": self.csr.read(0xB00),
             "slots": {
@@ -1576,6 +1887,9 @@ class Simulator:
             "cache_stall": cache_stall,
             "flush": bool(wb_halt or ex_redirect or ex_trap or mem_trap),
             "retired": retired_snapshot["fetch_id"] if retired_snapshot is not None else None,
+            "forwarding": forwarding_events,
+            "stall_reason": stall_reason,
+            "flush_reason": flush_reason,
         })
 
         if self.trace and retired_snapshot is not None:
@@ -1612,8 +1926,8 @@ class Simulator:
     def print_trace(self, snapshot: dict) -> None:
         pc = snapshot["pc"]
         inst_name = snapshot["inst_name"]
-        decoded = snapshot["decoded"]
-        rd = decoded.get("rd")
+        decoded = snapshot.get("decoded")
+        rd = decoded.get("rd") if isinstance(decoded, dict) else None
         changed = ""
         if rd is not None and rd != 0:
             val = self.proc.read_register(rd)

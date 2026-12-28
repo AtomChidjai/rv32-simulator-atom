@@ -262,18 +262,17 @@ def test_mc_csr_clock_count():
 
 
 def test_mc_fence_clock_count():
-    """FENCE retires in 2 clocks (IF ID — decode-time no-op)."""
+    """FENCE retires in 2 clocks (IF ID — decode-time no-op) without trapping."""
     # fence opcode 0b0001111, funct3=0, all other fields 0.
     fence = 0b0001111
     prog = [fence, EBREAK]
     sim = make_simulator(prog)
     snaps = run_mc(sim)
-    # fence decodes as inst_name "unknown" in this core's decoder (it isn't in
-    # the funct3 tables), so it won't be in the snapshots by name. Instead
-    # assert that the very first retired instruction has exactly 2 stages.
     assert snaps, "expected at least one retired instruction"
     first = snaps[0]
+    assert first["inst_name"] == "fence"
     assert len(first["stages"]) == 2, f"fence expected 2 stages, got {first['stages']}"
+    assert sim.csr.trap_log == []
 
 
 # ── per-stage commit location for the new commit_stage values ────────────

@@ -43,15 +43,27 @@ published versions are listed on [Docker Hub](https://hub.docker.com/r/atomc/rv3
 
 ## Features
 
+The simulator is a **FastAPI** backend serving a **Next.js static export**
+single-page app (no Node runtime is needed in production).
+
 - RV32I base instructions, the M and C extensions, and machine-mode Zicsr
   instructions.
 - Single-Cycle, Multi-Cycle, and five-stage Pipeline execution.
-- Pipeline forwarding, hazards, stalls, branch prediction, and flushes.
-- Configurable instruction and data caches with FIFO or LRU replacement.
-- Registers, CSRs, memory, cache state, disassembly, pipeline timing, traps,
-  breakpoints, and terminal I/O in the GUI.
+- **Time-travel reverse stepping** (`step_back`) in every mode.
+- **Live 5-stage SVG datapath** with forwarding, stall, and flush telemetry.
+- **Dynamic branch predictors**: `nottaken`, `taken`, `btfnt`, `1bit`, `2bit`,
+  and `btb`.
+- **Split I/D caches** with FIFO or LRU replacement, write-back or
+  write-through data policy, AMAT, and eviction statistics.
+- **CPI and hotspot profiler**.
+- **Virtual MMIO peripherals**: LED bar, DIP switches, a 16x16 RGB565 LED
+  matrix, and a UART terminal.
+- **Pure-Python ELF32 loader** and structured GCC diagnostics in the editor.
+- Registers, CSRs, memory, disassembly, pipeline timing, traps, and
+  breakpoints in the GUI.
 - Freestanding C and assembly programs compiled with the GNU RISC-V toolchain.
-- A headless CLI and a small Python API.
+- A headless CLI (`--mode`, `--branch-predict`, `--stats`, `--export-trace`)
+  and a small Python API.
 
 This is a desktop interface. A browser window at least 1280 px wide is
 recommended; mobile layouts are not supported.
@@ -86,6 +98,7 @@ Use this setup only if you want to develop the simulator or use the CLI/API.
 You need:
 
 - Python 3.12 or newer
+- Node.js 20 (only to build the frontend)
 - [`uv`](https://docs.astral.sh/uv/getting-started/installation/)
 - A GNU RISC-V bare-metal toolchain with the `riscv64-unknown-elf-` prefix
 
@@ -102,6 +115,7 @@ Then clone and start the GUI:
 git clone https://github.com/AtomChidjai/RISC-V-SIM.git
 cd RISC-V-SIM
 uv sync
+(cd frontend && npm ci && npm run build)
 uv run rv32i-gui
 ```
 
@@ -116,7 +130,8 @@ Run a C or assembly file with the Single-Cycle engine:
 uv run rv32i programs/examples/hello_terminal.c --trace --register
 ```
 
-Useful options are `--trace`, `--register`, `--memory`, and `--max-cycles N`.
+Useful options are `--trace`, `--register`, `--memory`, `--max-cycles N`,
+`--mode`, `--branch-predict`, `--stats`, and `--export-trace`.
 Run `uv run rv32i --help` for the complete command reference.
 
 ### Python API
@@ -155,6 +170,11 @@ Install the development dependencies and run the checks:
 uv sync --extra test --extra browser-test --extra lint
 uv run pytest -q
 uv run ruff check .
+cd frontend
+npm ci
+npm run typecheck
+npm test -- --run
+npm run build
 ```
 
 The browser test is opt-in:
@@ -172,7 +192,6 @@ This project is an instruction-set and teaching-oriented timing simulator. It
 is not RTL, a Linux system emulator, or a complete implementation of the
 RISC-V privileged specification.
 
-Released under the [MIT License](LICENSE). The vendored WaveDrom bundle keeps
-its own [license notice](gui/assets/vendor/WAVEDROM_LICENSE). RISC-V names and
+Released under the [MIT License](LICENSE). RISC-V names and
 marks belong to RISC-V International; this project is independent and is not
 endorsed by RISC-V International.

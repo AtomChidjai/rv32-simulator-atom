@@ -1,6 +1,8 @@
 """C/assembly-to-ELF/binary helpers for the external RISC-V toolchain."""
 
+from collections import deque
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -10,9 +12,40 @@ from uuid import uuid4
 RISCV_PREFIX = "riscv64-unknown-elf-"
 TOOL_TIMEOUT_SECONDS = 30
 
+_GCC_DIAG_RE = re.compile(
+    r"^(?P<file>[^:\n]+):(?P<line>\d+)(?::(?P<col>\d+))?:\s*"
+    r"(?P<severity>fatal error|error|warning|note):\s*(?P<message>.+)$"
+)
+
+
+def parse_gcc_diagnostics(stderr: str) -> list[dict]:
+    """Parse GCC/GAS stderr lines into structured editor diagnostics."""
+    diagnostics: list[dict] = []
+    for raw_line in stderr.splitlines():
+        match = _GCC_DIAG_RE.match(raw_line.strip())
+        if not match:
+            continue
+        severity = match.group("severity")
+        if severity == "fatal error":
+            severity = "error"
+        diagnostics.append(
+            {
+                "file": os.path.basename(match.group("file")),
+                "line": int(match.group("line")),
+                "column": int(match.group("col")) if match.group("col") else 1,
+                "severity": severity,
+                "message": match.group("message").strip(),
+            }
+        )
+    return diagnostics
+
 
 class ToolchainError(RuntimeError):
     """A missing, failed, or unresponsive external RISC-V tool."""
+
+    def __init__(self, message: str, diagnostics: list[dict] | None = None) -> None:
+        super().__init__(message)
+        self.diagnostics: list[dict] = diagnostics or []
 
 
 def resolve_tool(name: str) -> str:
@@ -25,6 +58,21 @@ RISCV_GCC = resolve_tool("gcc")
 RISCV_OBJCOPY = resolve_tool("objcopy")
 RISCV_OBJDUMP = resolve_tool("objdump")
 _BUILD_DIR = tempfile.TemporaryDirectory(prefix="rv32i-build-")
+_MAX_RETAINED_BUILD_ARTIFACTS = 64
+_RETAINED_BUILD_ARTIFACTS: deque[tuple[str, str]] = deque()
+
+
+def prune_old_build_artifacts(elf_file: str, bin_file: str) -> None:
+    """Keep bounded temp build artifacts to prevent unbounded disk growth."""
+    _RETAINED_BUILD_ARTIFACTS.append((elf_file, bin_file))
+    while len(_RETAINED_BUILD_ARTIFACTS) > _MAX_RETAINED_BUILD_ARTIFACTS:
+        old_elf, old_bin = _RETAINED_BUILD_ARTIFACTS.popleft()
+        for path in (old_elf, old_bin):
+            try:
+                if path and os.path.exists(path):
+                    os.unlink(path)
+            except OSError:
+                pass
 
 _DEFAULT_LD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scripts", "default.ld")
 
@@ -42,6 +90,7 @@ DEFAULT_CFLAGS = [
     "-nostdlib",
     "-ffreestanding",
     "-O0",
+    "-g",
     "-Ttext=0x10000",
 ]
 # The fixed text base prevents objcopy from copying ELF headers into the binary.
@@ -95,7 +144,8 @@ def run_tool(cmd: list[str], action: str) -> subprocess.CompletedProcess[str]:
 
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or "no diagnostic output"
-        raise ToolchainError(f"{action} failed:\n{detail}")
+        diagnostics = parse_gcc_diagnostics(result.stderr or detail)
+        raise ToolchainError(f"{action} failed:\n{detail}", diagnostics=diagnostics)
     return result
 
 
@@ -134,6 +184,7 @@ def build(
         bin_file = f"{base}.bin"
 
     elf_to_bin(elf_file, bin_file)
+    prune_old_build_artifacts(elf_file, bin_file)
 
     return {
         "elf_file": elf_file,
@@ -148,3 +199,28 @@ def get_disassembly(elf_file: str) -> str:
     cmd = [RISCV_OBJDUMP, "-d", "--no-show-raw-insn", elf_file]
     result = run_tool(cmd, "objdump")
     return result.stdout
+
+
+_OBJDUMP_LINE_RE = re.compile(r"^(?P<file>/.+|[^:\s]+\.[cCsShH]):(?P<line>\d+)(?:\s|$)")
+_OBJDUMP_INSN_RE = re.compile(r"^\s*([0-9a-fA-F]+):\s+")
+
+
+def get_source_line_map(elf_file: str) -> dict[int, dict]:
+    """Map instruction PCs to source file basename and 1-based line number."""
+    cmd = [RISCV_OBJDUMP, "-d", "-l", "--no-show-raw-insn", elf_file]
+    result = run_tool(cmd, "objdump")
+    mapping: dict[int, dict] = {}
+    current_loc: dict | None = None
+    for line in result.stdout.splitlines():
+        loc_match = _OBJDUMP_LINE_RE.match(line.strip())
+        if loc_match:
+            current_loc = {
+                "file": os.path.basename(loc_match.group("file")),
+                "line": int(loc_match.group("line")),
+            }
+            continue
+        insn_match = _OBJDUMP_INSN_RE.match(line)
+        if insn_match and current_loc is not None:
+            pc = int(insn_match.group(1), 16)
+            mapping[pc] = dict(current_loc)
+    return mapping

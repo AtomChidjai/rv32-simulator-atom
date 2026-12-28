@@ -1,0 +1,740 @@
+/* Classic vintage-practical academic workstation layout.
+ * Two-tier compact arXiv-style RISC-V header (30px masthead + 32px tactile toolbar),
+ * physical 3-sided folder tabs, 1px ruled engineering data sheets, 100dvh zero-scroll.
+ */
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+/* Tier 1: 30px arXiv-style solid RISC-V Navy masthead */
+.masthead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 30px;
+  flex: 0 0 30px;
+  padding: 0 12px;
+  background: var(--header-bg);
+  color: var(--header-fg);
+  border-bottom: 2px solid var(--header-rule);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.logo {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  flex: 0 0 18px;
+}
+
+.title {
+  font-family: var(--serif-font);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.isaTag {
+  font-family: var(--mono-font);
+  font-size: 11px;
+  color: var(--header-fg-muted);
+  white-space: nowrap;
+}
+
+.mastheadLinks {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mastLink {
+  background: transparent;
+  border: none;
+  color: var(--header-fg-muted);
+  cursor: pointer;
+  font-family: var(--mono-font);
+  font-size: 11px;
+  padding: 2px 4px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.mastLink:hover {
+  color: var(--header-fg);
+}
+
+.mastLinkActive {
+  color: var(--header-rule);
+  font-weight: 600;
+}
+
+/* Tier 2: 32px classic tactile workstation toolbar */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  flex: 0 0 32px;
+  padding: 0 10px;
+  background: var(--toolbar-bg);
+  border-bottom: 1px solid var(--border-strong);
+  overflow-x: auto;
+}
+
+.spacer {
+  flex: 1 1 auto;
+  min-width: 8px;
+}
+
+.sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border-strong);
+  box-shadow: 1px 0 0 var(--bevel-hi);
+  margin: 0 4px;
+  flex: 0 0 1px;
+}
+
+/* Classic contiguous mode toggle group (recessed active button) */
+.modeGroup {
+  display: inline-flex;
+  align-items: center;
+}
+
+.modeBtn {
+  background: var(--btn-bg);
+  color: var(--fg-secondary);
+  border-top: 1px solid var(--bevel-hi);
+  border-left: 1px solid var(--bevel-hi);
+  border-right: 1px solid var(--bevel-lo);
+  border-bottom: 1px solid var(--bevel-lo);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  height: 22px;
+  padding: 0 9px;
+  white-space: nowrap;
+}
+
+.modeBtn:hover {
+  background: var(--btn-hover);
+  color: var(--fg);
+}
+
+.modeBtnActive {
+  background: var(--accent);
+  color: var(--header-fg);
+  border-top: 1px solid var(--bevel-lo);
+  border-left: 1px solid var(--bevel-lo);
+  border-right: 1px solid var(--bevel-hi);
+  border-bottom: 1px solid var(--bevel-hi);
+  font-weight: 600;
+}
+
+.modeBtnActive:hover {
+  background: var(--accent);
+  color: var(--header-fg);
+}
+
+/* Classic subtle 1px beveled workstation button */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--btn-bg);
+  color: var(--fg);
+  border-top: 1px solid var(--bevel-hi);
+  border-left: 1px solid var(--bevel-hi);
+  border-right: 1px solid var(--bevel-lo);
+  border-bottom: 1px solid var(--bevel-lo);
+  border-radius: 0;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  height: 22px;
+  padding: 0 9px;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--btn-hover);
+}
+
+.btn:active:not(:disabled) {
+  border-top-color: var(--bevel-lo);
+  border-left-color: var(--bevel-lo);
+  border-right-color: var(--bevel-hi);
+  border-bottom-color: var(--bevel-hi);
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.btnPrimary {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-top-color: #f8d474;
+  border-left-color: #f8d474;
+  border-right-color: var(--primary-lo);
+  border-bottom-color: var(--primary-lo);
+  font-weight: 600;
+}
+
+.btnPrimary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  color: var(--on-primary);
+}
+
+.btnQuiet {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--fg-secondary);
+}
+
+.btnQuiet:hover:not(:disabled) {
+  background: var(--btn-bg);
+  border-top-color: var(--bevel-hi);
+  border-left-color: var(--bevel-hi);
+  border-right-color: var(--bevel-lo);
+  border-bottom-color: var(--bevel-lo);
+  color: var(--fg);
+}
+
+.btnDanger {
+  background: var(--red);
+  color: #ffffff;
+  border-top-color: #d95959;
+  border-left-color: #d95959;
+  border-right-color: #6b1111;
+  border-bottom-color: #6b1111;
+}
+
+.btnWarn {
+  background: var(--yellow-soft);
+  color: var(--yellow);
+  border: 1px solid var(--yellow);
+}
+
+.groupLabel {
+  color: var(--fg-dim);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Physical 3-sided classic folder tabs (merge cleanly into paper pane below) */
+.tabStrip {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 100%;
+  padding-top: 4px;
+}
+
+.tabBtn {
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  border-bottom: none;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 0 10px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  position: relative;
+  top: 1px;
+}
+
+.tabBtn:hover {
+  color: var(--fg);
+  background: var(--surface-raised);
+}
+
+.tabBtnActive {
+  background: var(--panel);
+  color: var(--accent);
+  border-color: var(--border-strong);
+  border-top: 2px solid var(--accent);
+  border-bottom: 1px solid var(--panel);
+  font-weight: 600;
+  height: 26px;
+  z-index: 2;
+}
+
+/* Main 3-column edge-to-edge split workspace */
+.workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(300px, 1.06fr) minmax(420px, 1.44fr) minmax(240px, 0.70fr);
+  background: var(--panel);
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  border-right: 1px solid var(--border-strong);
+  background: var(--panel);
+}
+
+.pane:last-child {
+  border-right: none;
+}
+
+.centerSplit {
+  display: grid;
+  grid-template-rows: minmax(180px, 0.90fr) minmax(220px, 1.10fr);
+  min-height: 0;
+  min-width: 0;
+  border-right: 1px solid var(--border-strong);
+  background: var(--panel);
+}
+
+.subPane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.subPaneTop {
+  border-bottom: 1px solid var(--border-strong);
+}
+
+/* 29px recessed tab/title strip */
+.paneBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 29px;
+  flex: 0 0 29px;
+  padding: 0 8px;
+  background: var(--toolbar-bg);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.paneTitle {
+  font-family: var(--serif-font);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  margin: 0;
+  white-space: nowrap;
+}
+
+.paneMeta {
+  color: var(--fg-dim);
+  font-family: var(--mono-font);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* Single compact 28px build options bar */
+.buildStrip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  flex: 0 0 28px;
+  padding: 0 6px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.select,
+.input {
+  background: var(--panel);
+  color: var(--fg);
+  border-top: 1px solid var(--bevel-lo);
+  border-left: 1px solid var(--bevel-lo);
+  border-right: 1px solid var(--bevel-hi);
+  border-bottom: 1px solid var(--bevel-hi);
+  border-radius: 0;
+  font-size: 12px;
+  height: 22px;
+  padding: 0 5px;
+  min-width: 0;
+}
+
+.selectBare {
+  font-family: var(--ui-font);
+}
+
+.panelBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.controlsRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.diagBanner {
+  background: var(--red-soft);
+  border-top: 1px solid var(--red);
+  color: var(--red);
+  font-family: var(--mono-font);
+  font-size: 11px;
+  padding: 6px 10px;
+  flex: 0 0 auto;
+  max-height: 96px;
+  overflow: auto;
+}
+
+/* Disassembly listing (objdump classic print listing) */
+.disasmHead,
+.disasmRow {
+  display: grid;
+  grid-template-columns: 14px 12px 72px minmax(50px, max-content) minmax(72px, 1fr) 34px;
+  align-items: center;
+  column-gap: 8px;
+  font-family: var(--mono-font);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.disasmHead {
+  background: var(--bg);
+  border-bottom: 1px solid var(--border-strong);
+  color: var(--fg-dim);
+  font-family: var(--ui-font);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 10px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.disasmRow {
+  border-left: 3px solid transparent;
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--fg-secondary);
+  cursor: pointer;
+  min-height: 23px;
+  padding: 1px 10px 1px 7px;
+}
+
+.disasmRow:hover {
+  background: var(--surface-raised);
+  color: var(--fg);
+}
+
+.disasmCurrent {
+  background: var(--current);
+  border-left-color: var(--accent-gold);
+  color: var(--fg);
+}
+
+.disasmSymbol {
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 10px;
+  font-family: var(--mono-font);
+  font-size: 12px;
+}
+
+.bpDot {
+  color: var(--red);
+  text-align: center;
+  font-size: 11px;
+}
+
+.pcArrow {
+  color: var(--accent);
+  font-weight: 600;
+  text-align: center;
+}
+
+.mnemonic {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.disasmCurrent .mnemonic {
+  color: var(--accent);
+}
+
+.lineTag {
+  color: var(--fg-dim);
+  font-size: 11px;
+  text-align: right;
+}
+
+/* Ruled engineering data-sheet tables */
+.dataTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono-font);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  line-height: 1.38;
+}
+
+.dataTable thead th {
+  background: var(--bg);
+  border-bottom: 1px solid var(--border-strong);
+  border-right: 1px solid var(--border-subtle);
+  color: var(--fg-dim);
+  font-family: var(--ui-font);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 6px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+}
+
+.dataTable thead th:last-child,
+.dataTable tbody td:last-child {
+  border-right: none;
+}
+
+.dataTable tbody tr {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.dataTable tbody td {
+  padding: 2px 6px;
+  border-right: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.dataTableCompact thead th,
+.dataTableCompact tbody td {
+  padding: 2px 4px;
+}
+
+.memTable {
+  font-size: 11px;
+  line-height: 1.42;
+}
+
+.memTable thead th,
+.memTable tbody td {
+  padding: 2px 2px;
+  border-right: none;
+}
+
+.rowChanged {
+  background: var(--green-soft);
+}
+
+.rowPc {
+  background: var(--current);
+}
+
+.valChanged {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.valMuted {
+  color: var(--fg-dim);
+}
+
+.watchBtn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--fg-dim);
+  cursor: pointer;
+  font-family: var(--mono-font);
+  font-size: 11px;
+  line-height: 1;
+  padding: 1px 4px;
+}
+
+.watchBtn:hover {
+  color: var(--fg);
+  border-color: var(--border);
+}
+
+.watchBtnActive {
+  color: var(--red);
+  font-weight: 600;
+}
+
+/* 24px classic workstation status bar with inset wells */
+.bottomBar {
+  height: 25px;
+  flex: 0 0 25px;
+  background: var(--toolbar-bg);
+  border-top: 1px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  overflow-x: auto;
+}
+
+.statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 6px;
+  background: var(--green);
+}
+
+.statusDotWarn {
+  background: var(--yellow);
+}
+
+.statusDotError {
+  background: var(--red);
+}
+
+.statusText {
+  font-family: var(--mono-font);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg);
+  flex: 0 1 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.telemetry {
+  font-family: var(--mono-font);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-secondary);
+  white-space: nowrap;
+}
+
+.telemetryLabel {
+  color: var(--fg-dim);
+  font-family: var(--mono-font);
+  font-weight: 400;
+  margin-right: 4px;
+}
+
+.telemetryPrimary {
+  color: var(--fg);
+}
+
+.keycapHints {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--fg-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.keycapPair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.keycap {
+  background: var(--btn-bg);
+  border-top: 1px solid var(--bevel-hi);
+  border-left: 1px solid var(--bevel-hi);
+  border-right: 1px solid var(--bevel-lo);
+  border-bottom: 1px solid var(--bevel-lo);
+  color: var(--fg);
+  font-family: var(--mono-font);
+  font-size: 11px;
+  line-height: 1.1;
+  padding: 1px 4px;
+}
+
+/* Cache sub-bar toggle */
+.segmented {
+  display: inline-flex;
+}
+
+.segBtn {
+  background: var(--btn-bg);
+  border-top: 1px solid var(--bevel-hi);
+  border-left: 1px solid var(--bevel-hi);
+  border-right: 1px solid var(--bevel-lo);
+  border-bottom: 1px solid var(--bevel-lo);
+  color: var(--fg-secondary);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.segBtn:hover {
+  background: var(--btn-hover);
+  color: var(--fg);
+}
+
+.segBtnActive {
+  background: var(--accent);
+  color: var(--header-fg);
+  border-top-color: var(--bevel-lo);
+  border-left-color: var(--bevel-lo);
+  border-right-color: var(--bevel-hi);
+  border-bottom-color: var(--bevel-hi);
+  font-weight: 600;
+}
+
+@media (max-width: 1120px) {
+  .workspace {
+    grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.2fr) 220px;
+  }
+  .keycapHints {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .shell {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+  }
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+  .pane,
+  .centerSplit {
+    border-right: none;
+    border-bottom: 1px solid var(--border-strong);
+  }
+}

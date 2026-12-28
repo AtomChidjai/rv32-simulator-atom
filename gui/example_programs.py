@@ -86,6 +86,12 @@ EXAMPLE_PROGRAMS = (
         "programs/io/simple_timer_interrupt.c",
         "programs/io/simple_timer_interrupt.s",
     ),
+    ExampleProgram(
+        "led-matrix",
+        "Peripherals / LED matrix",
+        "programs/examples/led_matrix.c",
+        "programs/examples/led_matrix.s",
+    ),
 )
 
 EXAMPLE_PROGRAMS_BY_ID = {example.id: example for example in EXAMPLE_PROGRAMS}

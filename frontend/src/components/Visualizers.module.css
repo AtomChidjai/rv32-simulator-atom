@@ -1,0 +1,302 @@
+/* Classic textbook architectural schematics & ruled diagrams */
+
+.block {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.block:last-child {
+  border-bottom: none;
+}
+
+.emptyLine {
+  padding: 12px;
+  color: var(--fg-dim);
+  font-family: var(--mono-font);
+  font-size: 12px;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.sectionTitle {
+  font-family: var(--serif-font);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  margin: 0;
+}
+
+.metaRow {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-family: var(--mono-font);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--fg-secondary);
+}
+
+.mnemonic {
+  color: var(--accent);
+  font-family: var(--mono-font);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mnemonicInvalid {
+  color: var(--red);
+}
+
+.assembly {
+  color: var(--fg);
+  font-family: var(--mono-font);
+  font-size: 12px;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.effect {
+  color: var(--fg-secondary);
+  font-family: var(--mono-font);
+  font-size: 12px;
+  margin-top: 2px;
+}
+
+.detail {
+  color: var(--fg-dim);
+  font-family: var(--mono-font);
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+.svgWrap {
+  width: 100%;
+  overflow-x: auto;
+  padding: 2px 0;
+}
+
+/* Patterson & Hennessy textbook schematic SVG */
+.datapathSvg {
+  display: block;
+  width: 100%;
+  min-width: 480px;
+  height: auto;
+}
+
+.stageBox {
+  fill: var(--panel);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.stageBoxActive {
+  fill: var(--panel);
+  stroke: var(--fg);
+  stroke-width: 1.25;
+}
+
+.stageBoxStall {
+  fill: var(--yellow-soft);
+  stroke: var(--yellow);
+  stroke-width: 1.5;
+}
+
+.stageBoxFlush {
+  fill: var(--red-soft);
+  stroke: var(--red);
+  stroke-width: 1.5;
+}
+
+.latchBox {
+  stroke: var(--fg-secondary);
+  stroke-width: 1;
+  cursor: pointer;
+}
+
+.latchBoxSelected {
+  stroke: var(--accent);
+  stroke-width: 1.75;
+}
+
+.fwdArc {
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 1.75;
+  stroke-dasharray: 4 2;
+}
+
+.controlsBand {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 8px;
+}
+
+.checkbox {
+  accent-color: var(--accent);
+  width: 13px;
+  height: 13px;
+  cursor: pointer;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 0;
+  font-family: var(--mono-font);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 6px;
+}
+
+.badgeFwd {
+  background: var(--green-soft);
+  color: var(--green);
+  border: 1px solid var(--green);
+}
+
+.badgeStall {
+  background: var(--yellow-soft);
+  color: var(--yellow);
+  border: 1px solid var(--yellow);
+}
+
+.badgeFlush {
+  background: var(--red-soft);
+  color: var(--red);
+  border: 1px solid var(--red);
+}
+
+/* Single inline telemetry line */
+.metricsLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding-top: 6px;
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+  font-family: var(--mono-font);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--fg);
+}
+
+.metricItem {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.metricLabel {
+  color: var(--fg-dim);
+  font-size: 11px;
+}
+
+/* Gantt table */
+.ganttWrap {
+  border-top: 1px solid var(--border-strong);
+  max-height: 196px;
+  overflow: auto;
+  background: var(--panel);
+}
+
+.ganttTable {
+  border-collapse: collapse;
+  font-family: var(--mono-font);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  min-width: max-content;
+  width: 100%;
+}
+
+.ganttTable th,
+.ganttTable td {
+  padding: 3px 8px;
+  text-align: center;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.ganttTable thead th {
+  background: var(--bg);
+  color: var(--fg-dim);
+  font-weight: 600;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.ganttTable th:first-child,
+.ganttTable td:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--panel);
+  text-align: left;
+  z-index: 1;
+}
+
+.ganttTable thead th:first-child {
+  background: var(--bg);
+  z-index: 3;
+}
+
+.ganttCurrent {
+  background: var(--current);
+}
+
+/* Multi-cycle stage track */
+.mcTrack {
+  display: flex;
+  gap: 0;
+  overflow-x: auto;
+  border: 1px solid var(--fg);
+  width: fit-content;
+  margin-top: 8px;
+}
+
+.mcStage {
+  border-right: 1px solid var(--border-strong);
+  font-family: var(--mono-font);
+  font-size: 12px;
+  min-width: 64px;
+  padding: 5px 12px;
+  text-align: center;
+  color: var(--fg-dim);
+  background: var(--panel);
+}
+
+.mcStage:last-child {
+  border-right: none;
+}
+
+.mcStageActive {
+  background: var(--current);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.mcStageComplete {
+  color: var(--fg-secondary);
+  background: var(--bg);
+}
+
+.stallPill {
+  background: var(--red-soft);
+  color: var(--red);
+  border: 1px solid var(--red);
+  font-size: 11px;
+  margin-left: 4px;
+  padding: 0 4px;
+}

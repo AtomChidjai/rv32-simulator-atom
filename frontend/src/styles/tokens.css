@@ -1,0 +1,113 @@
+/* Classic academic workstation theme: arXiv clarity + RISC-V Navy & Gold.
+ * Sharp 0px corners, subtle 1px tactile workstation bevels, ruled data-sheet grids,
+ * zero rounded cards, zero translucent SaaS chrome.
+ */
+
+:root,
+:root[data-theme="light"] {
+  --header-bg: #1e2d5a;
+  --header-fg: #ffffff;
+  --header-fg-muted: #c8d2ea;
+  --header-rule: #e6a817;
+
+  --toolbar-bg: #e7e9ee;
+  --bg-deep: #dfe2e8;
+  --bg: #f2f3f6;
+  --panel: #ffffff;
+  --surface-raised: #eef0f4;
+  --context-surface: #f7f8fa;
+
+  --btn-bg: #f5f6f8;
+  --btn-hover: #ffffff;
+  --bevel-hi: #ffffff;
+  --bevel-lo: #8d95a5;
+
+  --fg: #111318;
+  --fg-secondary: #383e48;
+  --fg-dim: #636b78;
+
+  --accent: #1e2d5a;
+  --accent-gold: #c98a00;
+  --accent-soft: #e8edf8;
+  --current: #fcf3d6;
+
+  --primary: #e6a817;
+  --on-primary: #111318;
+  --primary-hover: #f0b72b;
+  --primary-lo: #9c6f05;
+
+  --green: #146334;
+  --green-soft: #eaf5ee;
+  --red: #a81c1c;
+  --red-soft: #fbecec;
+  --yellow: #8a5600;
+  --yellow-soft: #fdf4de;
+  --cyan: #1c4d7a;
+  --cyan-soft: #eaf1f8;
+
+  --border: #c9cfd9;
+  --border-subtle: #e2e5eb;
+  --border-strong: #8d95a5;
+
+  --shadow-float: 0 3px 12px rgba(17, 19, 24, 0.18);
+}
+
+:root[data-theme="dark"] {
+  --header-bg: #131e3d;
+  --header-fg: #f0f2f6;
+  --header-fg-muted: #9eb0d6;
+  --header-rule: #e6a817;
+
+  --toolbar-bg: #1a1e26;
+  --bg-deep: #12151b;
+  --bg: #161a22;
+  --panel: #1b2029;
+  --surface-raised: #232935;
+  --context-surface: #1f2530;
+
+  --btn-bg: #252b37;
+  --btn-hover: #2e3544;
+  --bevel-hi: #3c4456;
+  --bevel-lo: #0b0e13;
+
+  --fg: #eaedf2;
+  --fg-secondary: #b0b8c6;
+  --fg-dim: #7d8696;
+
+  --accent: #82a8ee;
+  --accent-gold: #f0b72b;
+  --accent-soft: #222d44;
+  --current: #332c19;
+
+  --primary: #e6a817;
+  --on-primary: #111318;
+  --primary-hover: #f3be3c;
+  --primary-lo: #7a5704;
+
+  --green: #58c982;
+  --green-soft: #1a3023;
+  --red: #eb6a6a;
+  --red-soft: #361d1d;
+  --yellow: #eab448;
+  --yellow-soft: #332814;
+  --cyan: #7db4f0;
+  --cyan-soft: #1d2c3d;
+
+  --border: #2e3545;
+  --border-subtle: #242a37;
+  --border-strong: #4a5368;
+
+  --shadow-float: 0 6px 20px rgba(0, 0, 0, 0.55);
+}
+
+:root {
+  --ui-font: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --serif-font: "IBM Plex Serif", Georgia, "Times New Roman", serif;
+  --mono-font: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --ease-ui: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --radius-panel: 0px;
+  --radius-control: 0px;
+  --radius-chip: 0px;
+  --radius-inner: 0px;
+}

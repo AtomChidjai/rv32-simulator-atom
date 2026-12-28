@@ -77,3 +77,7 @@ class PipelineSnapshot:
     flushes: int
     branch_prediction: BranchPredictionSnapshot
     trace: tuple[dict, ...]
+    predictor_mode: str = "nottaken"
+    last_forwarding: tuple[dict, ...] = ()
+    last_stall_reason: str | None = None
+    last_flush_reason: str | None = None

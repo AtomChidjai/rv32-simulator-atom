@@ -443,7 +443,8 @@ def compute_mret(decoded: dict, csr: CSRFile) -> ComputeResult:
     else:
         mstatus &= ~(1 << 3)
     mstatus |= (1 << 7)
-    mstatus &= ~(3 << 11)
+    # M-mode-only core: WARL preserves MPP = 3 (Machine mode).
+    mstatus |= (3 << 11)
     return ComputeResult(
         next_pc=mepc & 0xFFFFFFFF,
         commit_stage="WB",
